@@ -1,4 +1,4 @@
-import os, json, html
+import os, json, html, re, time
 import requests, feedparser
 import pandas as pd
 import yfinance as yf
@@ -10,7 +10,11 @@ STATE_FILE = "state.json"
 # ====== CONFIGURAZIONE ======
 ASSETS = {
     "XAUUSD (Oro)": ("GC=F", 2),
-    "EURUSD": ("EURUSD=X", 5),
+    "USOIL (Spot Crude)": ("CL=F", 2),
+    "NATGAS": ("NG=F", 3),
+    "US30": ("YM=F", 0),
+    "US2000": ("RTY=F", 1),
+    "NAS100": ("NQ=F", 1),
     "BTCUSD": ("BTC-USD", 1),
 }
 INTERVAL = "15m"
@@ -18,12 +22,21 @@ FEEDS = [
     "https://www.fxstreet.com/rss/news",
     "https://www.forexlive.com/feed/news",
     "https://www.coindesk.com/arc/outboundfeeds/rss/",
+    "https://oilprice.com/rss/main",
+    "https://www.cnbc.com/id/100003114/device/rss/rss.html",
 ]
-KEYWORDS = [
-    "fed", "ecb", "bce", "inflation", "cpi", "nfp", "rate", "gold", "oro",
-    "bitcoin", "btc", "eurusd", "euro", "dollar", "powell", "lagarde", "etf",
-]
-MAX_NEWS_PER_RUN = 5
+KEYWORDS = {
+    "XAU": ["gold", "xau", "bullion", "oro"],
+    "OIL": ["crude", "oil", "wti", "brent", "opec"],
+    "NATGAS": ["natural gas", "natgas", "lng"],
+    "US30": ["dow jones", "dow", "us30"],
+    "US2000": ["russell", "small cap", "small-cap", "us2000"],
+    "NAS100": ["nasdaq", "nas100", "tech stocks"],
+    "BTC": ["bitcoin", "btc", "crypto"],
+    "MACRO": ["fed", "powell", "cpi", "nfp", "inflation", "fomc", "ecb", "rate cut", "rate hike", "tariff"],
+}
+MAX_NEWS_PER_RUN = 6
+MAX_AGE_HOURS = 6
 # ============================
 
 
@@ -54,9 +67,19 @@ def send(text):
     )
 
 
+def match_tags(title):
+    t = title.lower()
+    tags = []
+    for tag, words in KEYWORDS.items():
+        if any(re.search(r"\b" + re.escape(w) + r"\b", t) for w in words):
+            tags.append(tag)
+    return tags
+
+
 def check_news(state):
     seen = set(state["news"])
     fresh = []
+    now = time.time()
     for url in FEEDS:
         try:
             feed = feedparser.parse(url)
@@ -69,12 +92,17 @@ def check_news(state):
                 continue
             seen.add(link)
             state["news"].append(link)
-            if any(k in title.lower() for k in KEYWORDS):
-                fresh.append((title, link))
+            pub = e.get("published_parsed")
+            if pub and now - time.mktime(pub) > MAX_AGE_HOURS * 3600:
+                continue
+            tags = match_tags(title)
+            if tags:
+                fresh.append((title, link, tags))
     if not state["init"]:
-        return  # primo avvio: segna tutto come già visto senza inviare
-    for title, link in fresh[:MAX_NEWS_PER_RUN]:
-        send(f"📰 <b>{html.escape(title)}</b>\n{link}")
+        return
+    for title, link, tags in fresh[:MAX_NEWS_PER_RUN]:
+        label = " ".join("#" + t for t in tags)
+        send(f"📰 {label}\n<b>{html.escape(title)}</b>\n{link}")
 
 
 def check_signal(name, ticker, decimals, state):
@@ -141,10 +169,9 @@ def main():
             print(name, "errore:", ex)
     if first:
         state["init"] = True
-        send("✅ Bot attivo. Ti scrivo notizie e segnali buy/sell su XAUUSD, EURUSD, BTCUSD.")
+        send("✅ Bot attivo. Ti scrivo notizie e segnali buy/sell su XAU, Crude, NatGas, US30, US2000, NAS100, BTC.")
     save_state(state)
 
 
 if __name__ == "__main__":
     main()
-                  
