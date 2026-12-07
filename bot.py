@@ -67,6 +67,48 @@ def send(text):
     )
 
 
+TAG_TO_ASSET = {
+    "XAU": "XAUUSD (Oro)",
+    "OIL": "USOIL (Spot Crude)",
+    "NATGAS": "NATGAS",
+    "US30": "US30",
+    "US2000": "US2000",
+    "NAS100": "NAS100",
+    "BTC": "BTCUSD",
+}
+_bias_cache = {}
+
+
+def get_bias(name):
+    if name in _bias_cache:
+        return _bias_cache[name]
+    res = None
+    try:
+        df = yf.download(ASSETS[name][0], period="5d", interval=INTERVAL, progress=False, auto_adjust=True)
+        if df is not None and len(df) >= 60:
+            if isinstance(df.columns, pd.MultiIndex):
+                df.columns = df.columns.get_level_values(0)
+            close = df["Close"]
+            ema20 = close.ewm(span=20, adjust=False).mean()
+            ema50 = close.ewm(span=50, adjust=False).mean()
+            delta = close.diff()
+            gain = delta.clip(lower=0).ewm(alpha=1 / 14, adjust=False).mean()
+            loss = (-delta.clip(upper=0)).ewm(alpha=1 / 14, adjust=False).mean()
+            rsi = 100 - 100 / (1 + gain / loss)
+            c, e20, e50 = close.iloc[-2], ema20.iloc[-2], ema50.iloc[-2]
+            if e20 > e50 and c > e50:
+                side = "BUY"
+            elif e20 < e50 and c < e50:
+                side = "SELL"
+            else:
+                side = "NEUTRO"
+            res = (side, float(rsi.iloc[-2]))
+    except Exception:
+        res = None
+    _bias_cache[name] = res
+    return res
+
+
 def match_tags(title):
     t = title.lower()
     tags = []
@@ -102,7 +144,16 @@ def check_news(state):
         return
     for title, link, tags in fresh[:MAX_NEWS_PER_RUN]:
         label = " ".join("#" + t for t in tags)
-        send(f"📰 {label}\n<b>{html.escape(title)}</b>\n{link}")
+        lines = []
+        for t in tags:
+            name = TAG_TO_ASSET.get(t)
+            if name:
+                b = get_bias(name)
+                if b:
+                    icon = {"BUY": "🟢", "SELL": "🔴"}.get(b[0], "⚪")
+                    lines.append(f"{icon} Bias tecnico {t}: <b>{b[0]}</b> (RSI {b[1]:.0f})")
+        extra = ("\n" + "\n".join(lines)) if lines else ""
+        send(f"📰 {label}\n<b>{html.escape(title)}</b>\n{link}{extra}")
 
 
 def check_signal(name, ticker, decimals, state):
@@ -175,3 +226,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+            
