@@ -15,13 +15,11 @@ ASSETS = {
     "US30": ("YM=F", 0),
     "US2000": ("RTY=F", 1),
     "NAS100": ("NQ=F", 1),
-    "BTCUSD": ("BTC-USD", 1),
 }
 INTERVAL = "15m"
 FEEDS = [
     "https://www.fxstreet.com/rss/news",
     "https://www.forexlive.com/feed/news",
-    "https://www.coindesk.com/arc/outboundfeeds/rss/",
     "https://oilprice.com/rss/main",
     "https://www.cnbc.com/id/100003114/device/rss/rss.html",
 ]
@@ -32,8 +30,7 @@ KEYWORDS = {
     "US30": ["dow jones", "dow", "us30"],
     "US2000": ["russell", "small cap", "small-cap", "us2000"],
     "NAS100": ["nasdaq", "nas100", "tech stocks"],
-    "BTC": ["bitcoin", "btc", "crypto"],
-    "MACRO": ["fed", "powell", "cpi", "nfp", "inflation", "fomc", "ecb", "rate cut", "rate hike", "tariff"],
+    "MACRO": ["fed", "powell", "cpi", "nfp", "payrolls", "non-farm", "nonfarm", "inflation", "fomc", "ecb", "rate cut", "rate hike", "tariff"],
 }
 MAX_NEWS_PER_RUN = 6
 MAX_AGE_HOURS = 6
@@ -74,8 +71,8 @@ TAG_TO_ASSET = {
     "US30": "US30",
     "US2000": "US2000",
     "NAS100": "NAS100",
-    "BTC": "BTCUSD",
 }
+MACRO_ASSETS = ["XAU", "US30", "NAS100", "US2000"]
 _bias_cache = {}
 
 
@@ -84,25 +81,31 @@ def get_bias(name):
         return _bias_cache[name]
     res = None
     try:
-        df = yf.download(ASSETS[name][0], period="5d", interval=INTERVAL, progress=False, auto_adjust=True)
+        ticker, dec = ASSETS[name]
+        df = yf.download(ticker, period="5d", interval=INTERVAL, progress=False, auto_adjust=True)
         if df is not None and len(df) >= 60:
             if isinstance(df.columns, pd.MultiIndex):
                 df.columns = df.columns.get_level_values(0)
-            close = df["Close"]
+            close, high, low = df["Close"], df["High"], df["Low"]
             ema20 = close.ewm(span=20, adjust=False).mean()
             ema50 = close.ewm(span=50, adjust=False).mean()
-            delta = close.diff()
-            gain = delta.clip(lower=0).ewm(alpha=1 / 14, adjust=False).mean()
-            loss = (-delta.clip(upper=0)).ewm(alpha=1 / 14, adjust=False).mean()
-            rsi = 100 - 100 / (1 + gain / loss)
-            c, e20, e50 = close.iloc[-2], ema20.iloc[-2], ema50.iloc[-2]
+            tr = pd.concat(
+                [high - low, (high - close.shift()).abs(), (low - close.shift()).abs()], axis=1
+            ).max(axis=1)
+            atr = tr.ewm(alpha=1 / 14, adjust=False).mean()
+            c, e20, e50 = float(close.iloc[-2]), ema20.iloc[-2], ema50.iloc[-2]
+            side = None
             if e20 > e50 and c > e50:
                 side = "BUY"
             elif e20 < e50 and c < e50:
                 side = "SELL"
+            if side:
+                risk = 1.5 * float(atr.iloc[-2])
+                d = 1 if side == "BUY" else -1
+                e = float(close.iloc[-1])
+                res = (side, e, e - d * risk, e + d * risk * 2, dec)
             else:
-                side = "NEUTRO"
-            res = (side, float(rsi.iloc[-2]))
+                res = ("NEUTRO", None, None, None, dec)
     except Exception:
         res = None
     _bias_cache[name] = res
@@ -145,13 +148,22 @@ def check_news(state):
     for title, link, tags in fresh[:MAX_NEWS_PER_RUN]:
         label = " ".join("#" + t for t in tags)
         lines = []
+        targets = []
         for t in tags:
+            for x in (MACRO_ASSETS if t == "MACRO" else [t]):
+                if x not in targets:
+                    targets.append(x)
+        for t in targets:
             name = TAG_TO_ASSET.get(t)
             if name:
                 b = get_bias(name)
                 if b:
-                    icon = {"BUY": "🟢", "SELL": "🔴"}.get(b[0], "⚪")
-                    lines.append(f"{icon} Bias tecnico {t}: <b>{b[0]}</b> (RSI {b[1]:.0f})")
+                    side, en, sl, tp, dec = b
+                    if side == "NEUTRO":
+                        lines.append(f"⚪ {t}: nessun trade chiaro")
+                    else:
+                        icon = "🟢" if side == "BUY" else "🔴"
+                        lines.append(f"{icon} <b>{side} {t}</b>\nEntry: {en:.{dec}f}\nSL: {sl:.{dec}f}\nTP: {tp:.{dec}f}")
         extra = ("\n" + "\n".join(lines)) if lines else ""
         send(f"📰 {label}\n<b>{html.escape(title)}</b>\n{link}{extra}")
 
@@ -194,19 +206,15 @@ def check_signal(name, ticker, decimals, state):
     if last and ts <= last:
         return
     state["signals"][name] = ts
-    entry = float(close.iloc[i])
+    entry = float(close.iloc[-1])
     risk = 1.5 * float(atr.iloc[i])
     d = 1 if side == "BUY" else -1
     f = lambda x: f"{x:.{decimals}f}"
     msg = (
-        f"{'🟢' if side == 'BUY' else '🔴'} <b>{side} {name}</b> ({INTERVAL})\n"
+        f"{'🟢' if side == 'BUY' else '🔴'} <b>{side} {name}</b>\n"
         f"Entry: {f(entry)}\n"
         f"SL: {f(entry - d * risk)}\n"
-        f"TP1: {f(entry + d * risk)}\n"
-        f"TP2: {f(entry + d * risk * 2)}\n"
-        f"TP3: {f(entry + d * risk * 3)}\n"
-        f"RSI: {rsi.iloc[i]:.0f}\n"
-        f"⚠️ Non è consulenza finanziaria. Prova prima su demo."
+        f"TP: {f(entry + d * risk * 2)}"
     )
     if state["init"]:
         send(msg)
@@ -223,7 +231,7 @@ def main():
             print(name, "errore:", ex)
     if first:
         state["init"] = True
-        send("✅ Bot attivo. Ti scrivo notizie e segnali buy/sell su XAU, Crude, NatGas, US30, US2000, NAS100, BTC.")
+        send("✅ Bot attivo. Ti scrivo notizie e segnali buy/sell su XAU, Crude, NatGas, US30, US2000, NAS100.")
     save_state(state)
 
 
