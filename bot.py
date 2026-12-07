@@ -175,21 +175,24 @@ def check_signal(name, ticker, decimals, state):
     ).max(axis=1)
     atr = tr.ewm(alpha=1 / 14, adjust=False).mean()
 
-    i, p = -2, -3  # ultima candela chiusa e precedente
-    ts = str(df.index[i])
-    if state["signals"].get(name) == ts:
-        return
-
-    up = ema20.iloc[p] <= ema50.iloc[p] and ema20.iloc[i] > ema50.iloc[i]
-    down = ema20.iloc[p] >= ema50.iloc[p] and ema20.iloc[i] < ema50.iloc[i]
-    side = None
-    if up and rsi.iloc[i] < 70:
-        side = "BUY"
-    elif down and rsi.iloc[i] > 30:
-        side = "SELL"
+    # controlla le ultime 3 candele chiuse (più recente per prima)
+    side, i = None, None
+    for idx in (-2, -3, -4):
+        pp = idx - 1
+        up = ema20.iloc[pp] <= ema50.iloc[pp] and ema20.iloc[idx] > ema50.iloc[idx]
+        down = ema20.iloc[pp] >= ema50.iloc[pp] and ema20.iloc[idx] < ema50.iloc[idx]
+        if up and rsi.iloc[idx] < 70:
+            side, i = "BUY", idx
+            break
+        if down and rsi.iloc[idx] > 30:
+            side, i = "SELL", idx
+            break
     if not side:
         return
-
+    ts = str(df.index[i])
+    last = state["signals"].get(name)
+    if last and ts <= last:
+        return
     state["signals"][name] = ts
     entry = float(close.iloc[i])
     risk = 1.5 * float(atr.iloc[i])
