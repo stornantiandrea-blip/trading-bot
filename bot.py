@@ -4,17 +4,18 @@ import pandas as pd
 import yfinance as yf
 
 TOKEN = os.environ["TELEGRAM_TOKEN"]
-CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
+CHAT_IDS = [c.strip() for c in os.environ["TELEGRAM_CHAT_ID"].split(",") if c.strip()]
 STATE_FILE = "state.json"
 
 # ====== CONFIGURAZIONE ======
 ASSETS = {
     "XAUUSD (Oro)": ("GC=F", 2),
-    "USOIL (Spot Crude)": ("CL=F", 2),
     "NATGAS": ("NG=F", 3),
     "US30": ("YM=F", 0),
     "US2000": ("RTY=F", 1),
     "NAS100": ("NQ=F", 1),
+    "BTCUSD": ("BTC-USD", 1),
+    "ETHUSD": ("ETH-USD", 2),
 }
 INTERVAL = "15m"
 FEEDS = [
@@ -52,16 +53,20 @@ def save_state(state):
 
 
 def send(text):
-    requests.post(
-        f"https://api.telegram.org/bot{TOKEN}/sendMessage",
-        data={
-            "chat_id": CHAT_ID,
-            "text": text,
-            "parse_mode": "HTML",
-            "disable_web_page_preview": True,
-        },
-        timeout=20,
-    )
+    for chat_id in CHAT_IDS:
+        try:
+            requests.post(
+                f"https://api.telegram.org/bot{TOKEN}/sendMessage",
+                data={
+                    "chat_id": chat_id,
+                    "text": text,
+                    "parse_mode": "HTML",
+                    "disable_web_page_preview": True,
+                },
+                timeout=20,
+            )
+        except Exception as ex:
+            print("errore invio a", chat_id, ex)
 
 
 TAG_TO_ASSET = {
@@ -231,10 +236,10 @@ def main():
             print(name, "errore:", ex)
     if first:
         state["init"] = True
-        send("✅ Bot attivo. Ti scrivo notizie e segnali buy/sell su XAU, Crude, NatGas, US30, US2000, NAS100.")
+        send("✅ Bot attivo. Ti scrivo notizie e segnali buy/sell su XAU, NatGas, US30, US2000, NAS100, BTC, ETH.")
     save_state(state)
 
 
 if __name__ == "__main__":
     main()
-            
+    
