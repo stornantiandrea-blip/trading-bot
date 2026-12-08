@@ -83,6 +83,29 @@ MACRO_ASSETS = ["XAU", "US30", "NAS100", "US2000"]
 _bias_cache = {}
 
 
+def levels(df, side, entry, atr_val, w=5):
+    """SL dietro l'ultimo swing; TP al prossimo supporto/resistenza.
+    Ritorna (sl, tp, rr) oppure None se il rapporto non ha senso."""
+    hs = df["High"].values
+    ls = df["Low"].values
+    n = len(df)
+    if side == "BUY":
+        sl = float(min(ls[-12:-1])) - 0.2 * atr_val
+        cands = [hs[i] for i in range(w, n - 1 - w)
+                 if hs[i] == max(hs[i - w:i + w + 1]) and hs[i] > entry]
+        tp = (float(min(cands)) - 0.1 * atr_val) if cands else entry + 3 * atr_val
+    else:
+        sl = float(max(hs[-12:-1])) + 0.2 * atr_val
+        cands = [ls[i] for i in range(w, n - 1 - w)
+                 if ls[i] == min(ls[i - w:i + w + 1]) and ls[i] < entry]
+        tp = (float(max(cands)) + 0.1 * atr_val) if cands else entry - 3 * atr_val
+    risk = abs(entry - sl)
+    reward = abs(tp - entry)
+    if risk <= 0 or reward < risk:
+        return None
+    return sl, tp, reward / risk
+
+
 def get_bias(name):
     if name in _bias_cache:
         return _bias_cache[name]
@@ -90,9 +113,11 @@ def get_bias(name):
     try:
         ticker, dec = ASSETS[name]
         df = yf.download(ticker, period="5d", interval=INTERVAL, progress=False, auto_adjust=True)
-        if df is not None and len(df) >= 60:
+        if df is not None:
             if isinstance(df.columns, pd.MultiIndex):
                 df.columns = df.columns.get_level_values(0)
+            df = df.dropna()
+        if df is not None and len(df) >= 60:
             close, high, low = df["Close"], df["High"], df["Low"]
             ema20 = close.ewm(span=20, adjust=False).mean()
             ema50 = close.ewm(span=50, adjust=False).mean()
@@ -106,13 +131,12 @@ def get_bias(name):
                 side = "BUY"
             elif e20 < e50 and c < e50:
                 side = "SELL"
+            res = ("NEUTRO", None, None, None, dec)
             if side:
-                risk = 1.5 * float(atr.iloc[-2])
-                d = 1 if side == "BUY" else -1
                 e = float(close.iloc[-1])
-                res = (side, e, e - d * risk, e + d * risk * 2, dec)
-            else:
-                res = ("NEUTRO", None, None, None, dec)
+                lv = levels(df, side, e, float(atr.iloc[-2]))
+                if lv:
+                    res = (side, e, lv[0], lv[1], dec)
     except Exception:
         res = None
     _bias_cache[name] = res
@@ -181,6 +205,9 @@ def check_signal(name, ticker, decimals, state):
         return
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
+    df = df.dropna()
+    if len(df) < 60:
+        return
     close, high, low = df["Close"], df["High"], df["Low"]
 
     ema20 = close.ewm(span=20, adjust=False).mean()
@@ -214,14 +241,16 @@ def check_signal(name, ticker, decimals, state):
         return
     state["signals"][name] = ts
     entry = float(close.iloc[-1])
-    risk = 1.5 * float(atr.iloc[i])
-    d = 1 if side == "BUY" else -1
+    lv = levels(df, side, entry, float(atr.iloc[-2]))
+    if not lv:
+        return  # TP troppo vicino rispetto allo SL: segnale scartato
+    sl, tp, rr = lv
     f = lambda x: f"{x:.{decimals}f}"
     msg = (
         f"{'🟢' if side == 'BUY' else '🔴'} <b>{side} {name}</b>\n"
         f"Entry: {f(entry)}\n"
-        f"SL: {f(entry - d * risk)}\n"
-        f"TP: {f(entry + d * risk * 2)}"
+        f"SL: {f(sl)}\n"
+        f"TP: {f(tp)}"
     )
     if state["init"]:
         send(msg)
@@ -244,4 +273,4 @@ def main():
 
 if __name__ == "__main__":
     main()
-    
+            
