@@ -5,6 +5,8 @@ import yfinance as yf
 
 TOKEN = os.environ["TELEGRAM_TOKEN"]
 CHAT_IDS = [c.strip() for c in os.environ["TELEGRAM_CHAT_ID"].split(",") if c.strip()]
+EXTRA_CHAT_IDS = ["6915565405"]  # amico
+CHAT_IDS = list(dict.fromkeys(CHAT_IDS + EXTRA_CHAT_IDS))
 STATE_FILE = "state.json"
 
 # ====== CONFIGURAZIONE ======
