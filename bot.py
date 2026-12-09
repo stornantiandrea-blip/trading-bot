@@ -12,6 +12,7 @@ STATE_FILE = "state.json"
 # ====== CONFIGURAZIONE ======
 ASSETS = {
     "XAUUSD (Oro)": ("GC=F", 2),
+    "USOIL (Spot Crude)": ("CL=F", 2),
     "NATGAS": ("NG=F", 3),
     "US30": ("YM=F", 0),
     "US2000": ("RTY=F", 1),
@@ -28,14 +29,15 @@ FEEDS = [
 ]
 KEYWORDS = {
     "XAU": ["gold", "xau", "bullion", "oro"],
-    "OIL": ["crude", "oil", "wti", "brent", "opec"],
-    "NATGAS": ["natural gas", "natgas", "lng"],
+    "OIL": ["crude", "oil prices", "wti", "brent", "opec"],
+    "NATGAS": ["natural gas", "natgas", "lng", "gas prices"],
     "US30": ["dow jones", "dow", "us30"],
-    "US2000": ["russell", "small cap", "small-cap", "us2000"],
+    "US2000": ["russell 2000", "russell", "small cap", "small caps", "small-cap", "us2000"],
     "NAS100": ["nasdaq", "nas100", "tech stocks"],
     "MACRO": ["fed", "powell", "cpi", "nfp", "payrolls", "non-farm", "nonfarm", "inflation", "fomc", "ecb", "rate cut", "rate hike", "tariff"],
 }
-MAX_NEWS_PER_RUN = 6
+MAX_NEWS_PER_RUN = 8
+MAX_NEWS_PER_TAG = 2
 MAX_AGE_HOURS = 6
 # ============================
 
@@ -176,7 +178,13 @@ def check_news(state):
                 fresh.append((title, link, tags))
     if not state["init"]:
         return
-    for title, link, tags in fresh[:MAX_NEWS_PER_RUN]:
+    selected, counts = [], {}
+    for title, link, tags in fresh:
+        if any(counts.get(t, 0) < MAX_NEWS_PER_TAG for t in tags):
+            selected.append((title, link, tags))
+            for t in tags:
+                counts[t] = counts.get(t, 0) + 1
+    for title, link, tags in selected[:MAX_NEWS_PER_RUN]:
         label = " ".join("#" + t for t in tags)
         lines = []
         targets = []
@@ -273,4 +281,4 @@ def main():
 
 if __name__ == "__main__":
     main()
-            
+               
